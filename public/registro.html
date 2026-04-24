@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Registro Seguro - UTEQ</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/forge/1.3.1/forge.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Fira+Code&display=swap" rel="stylesheet">
+</head>
+<body class="bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-800 via-slate-900 to-black min-h-screen flex items-center justify-center p-4 font-['Inter']">
+
+    <div class="w-full max-w-md p-8 rounded-2xl bg-white/5 backdrop-blur-xl border border-white/10 shadow-2xl">
+        <div class="text-center mb-8">
+            <h2 class="text-2xl font-bold text-white tracking-tight">Crear Cuenta</h2>
+            <p class="text-sm text-slate-400 mt-1">Protección Híbrida + Bcrypt</p>
+        </div>
+        
+        <form class="space-y-5">
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 uppercase mb-1.5">Correo Electrónico</label>
+                <input type="email" id="username" class="block w-full px-3 py-2.5 bg-slate-900/50 border border-slate-700 rounded-lg text-white focus:ring-1 focus:ring-emerald-500 outline-none" placeholder="ejemplo@uteq.edu.mx">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 uppercase mb-1.5">Contraseña</label>
+                <input type="password" id="password" class="block w-full px-3 py-2.5 bg-slate-900/50 border border-slate-700 rounded-lg text-white focus:ring-1 focus:ring-emerald-500 outline-none" placeholder="Mínimo 8 caracteres y 1 Mayúscula">
+            </div>
+            
+            <button type="button" onclick="registrarUsuario()" class="w-full py-3 rounded-lg font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.3)] transition-all">
+                Registrar con Cifrado Híbrido
+            </button>
+            <a href="index.html" class="block text-center text-xs text-slate-500 hover:text-white mt-4 transition-colors">¿Ya tienes cuenta? Ir al Login</a>
+        </form>
+
+        <div id="resultado" class="mt-6 p-3 bg-black/40 border border-slate-700 text-emerald-400 text-[10px] rounded-lg font-['Fira_Code'] min-h-[80px] overflow-y-auto">
+            > Esperando registro...
+        </div>
+    </div>
+
+    <script>
+        async function registrarUsuario() {
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+            const resDiv = document.getElementById('resultado');
+
+            if(!username || !password) return resDiv.innerText = "> Error: Datos incompletos";
+
+            try {
+                resDiv.innerText = "> Paso 1: Solicitando Llave Pública RSA...";
+                const responseKey = await fetch('/api/publicKey');
+                const { publicKey: pemKey } = await responseKey.json();
+
+                resDiv.innerText += "\n> Paso 2: Generando Llave AES-256...";
+                const aesKeyBytes = forge.random.getBytesSync(32);
+                const ivBytes = forge.random.getBytesSync(16);
+
+                resDiv.innerText += "\n> Paso 3: Cifrando password con AES...";
+                const cipher = forge.cipher.createCipher('AES-CBC', aesKeyBytes);
+                cipher.start({ iv: ivBytes });
+                cipher.update(forge.util.createBuffer(password, 'utf8'));
+                cipher.finish();
+                const encryptedDataB64 = forge.util.encode64(cipher.output.getBytes());
+
+                resDiv.innerText += "\n> Paso 4: Envolviendo AES con RSA...";
+                const publicKey = forge.pki.publicKeyFromPem(pemKey);
+                const encryptedAesKeyBytes = publicKey.encrypt(aesKeyBytes, 'RSA-OAEP', {
+                    md: forge.md.sha256.create()
+                });
+                const encryptedAesKeyB64 = forge.util.encode64(encryptedAesKeyBytes);
+                const ivB64 = forge.util.encode64(ivBytes);
+
+                resDiv.innerText += "\n> Paso 5: Transmitiendo paquete híbrido...";
+                const response = await fetch('/api/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        username,
+                        encryptedAesKey: encryptedAesKeyB64,
+                        encryptedData: encryptedDataB64,
+                        iv: ivB64
+                    })
+                });
+
+                const data = await response.json();
+                if(response.ok) {
+                    resDiv.innerText += `\n> ÉXITO: ${data.message}`;
+                    setTimeout(() => window.location.href = 'index.html', 2500);
+                } else {
+                    resDiv.innerText += `\n> ERROR: ${data.error}`;
+                }
+            } catch (e) {
+                resDiv.innerText = "> Error crítico en el protocolo híbrido";
+            }
+        }
+    </script>
+</body>
+</html>
